@@ -15,12 +15,9 @@ public class killerCharacterController : MonoBehaviour {
 		enemyDir = new Vector3(0.0f, 0.0f, -1.0f); // カメラ側に向かせる
 	}
 
-	void BeginPlay()
-	{
+	void Start(){
 		Player = GameObject.Find("Player");
     }
-
-
 
 	// 更新
 	void Update () {
