@@ -7,12 +7,20 @@ public class killerCharacterController : MonoBehaviour {
 	private Vector3 currentPos; // 現在のエネミー位置
 	private Vector3 previousPos; // 前フレームでのエネミー位置
 	private Vector3 enemyDir; // エネミーの向きベクトル
+	private GameObject Player; // プレイヤーオブジェクト
 
-	// 初期化
-	void Awake(){
+    // 初期化
+    void Awake(){
 	    currentPos = previousPos = this.transform.position; // 位置情報の初期化
 		enemyDir = new Vector3(0.0f, 0.0f, -1.0f); // カメラ側に向かせる
 	}
+
+	void BeginPlay()
+	{
+		Player = GameObject.Find("Player");
+    }
+
+
 
 	// 更新
 	void Update () {
@@ -31,7 +39,7 @@ public class killerCharacterController : MonoBehaviour {
 
         previousPos = currentPos; // 現在位置を記録
 		// プレイヤーとのコリジョンチェックを行う
-		GameObject.Find("Player").SendMessage("EnemyCollisionCheck",currentPos);
+		Player.SendMessage("EnemyCollisionCheck",currentPos);
 	
 	}
 }

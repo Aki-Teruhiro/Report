@@ -9,19 +9,19 @@ EditorUserSettings:
       value: 5a530c5253530f590f0f0a71147b0644104f487b7b7f24617a2f1863e3b76469
       flags: 0
     RecentlyUsedSceneGuid-1:
-      value: 525307070006080b5c5609274977084441151a2b2a7b20637a7f1f31e0e2326c
-      flags: 0
-    RecentlyUsedSceneGuid-2:
-      value: 5b53045203000d595d5e0920407a5a44124f48297c2b71662f7e4c37bbe2656d
-      flags: 0
-    RecentlyUsedSceneGuid-3:
       value: 5209520206030a0a5b0d5e7116725c4417154979297870697f2f1c30b6b7606c
       flags: 0
-    RecentlyUsedSceneGuid-4:
+    RecentlyUsedSceneGuid-2:
       value: 550905510451515d58590a7615265e44424f4a7274712768757f4537b5e5603e
       flags: 0
-    RecentlyUsedSceneGuid-5:
+    RecentlyUsedSceneGuid-3:
       value: 5702015f5c0050085c0a552343755a44124e4d2874297e642f784a65e0e26361
+      flags: 0
+    RecentlyUsedSceneGuid-4:
+      value: 5b53045203000d595d5e0920407a5a44124f48297c2b71662f7e4c37bbe2656d
+      flags: 0
+    RecentlyUsedSceneGuid-5:
+      value: 525307070006080b5c5609274977084441151a2b2a7b20637a7f1f31e0e2326c
       flags: 0
     RecentlyUsedSceneGuid-6:
       value: 535357565601505f5e595b711572594442154f737b7076362c2a4535b0e3636a
@@ -52,4 +52,6 @@ EditorUserSettings:
   m_VCHierarchyOverlayIcons: 1
   m_VCOtherOverlayIcons: 1
   m_VCAllowAsyncUpdate: 1
+  m_VCScanLocalPackagesOnConnect: 1
   m_ArtifactGarbageCollection: 1
+  m_CompressAssetsOnImport: 1
