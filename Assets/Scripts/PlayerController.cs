@@ -20,6 +20,7 @@ public class PlayerController : MonoBehaviour {
     private float pushPower;
 
     private SoundManager soundManager;
+    private ParticleSystem deadFX;
 
     // 初期化
     void Start () {
@@ -41,15 +42,22 @@ public class PlayerController : MonoBehaviour {
         {
             playerIcon[i].GetComponent<Image>().enabled = false;
         }
-            for (int i=0; i<playerLife; i++)
+        for (int i=0; i<playerLife; i++)
         {
             playerIcon[i].GetComponent<Image>().enabled = true;
         }
-	}
+        deadFX = GameObject.Find("DeadFX").GetComponent<ParticleSystem>();
+        deadFX.Stop();
+    }
 
-	// 衝突したときにコールされる
-	void OnHitKiller () {
+    // 衝突したときにコールされる
+    void OnHitKiller () {
         GameObject.Find("explosionLight").GetComponent<Animation>().Play();
+        if (deadFX)
+        {
+            deadFX.Play();
+        }
+
         // プレイヤーをフリーズさせる
         superSpeedMode = false;
         gameObject.GetComponent<CharacterController>().enabled = false;
@@ -107,7 +115,6 @@ public class PlayerController : MonoBehaviour {
 		if(this.superSpeedPower < 2.0f) {
 			superSpeedMode = false;
 		}
-
     }
 
     public bool GetSpeedMode()
@@ -138,7 +145,6 @@ public class PlayerController : MonoBehaviour {
         {
             SetSpeedMode(false);
         }
-
 
         // Super Speed Powerの増減
         float symbol = superSpeedMode? -1.0f:0.2f;

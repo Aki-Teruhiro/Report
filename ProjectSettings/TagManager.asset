@@ -41,3 +41,6 @@ TagManager:
   - name: Default
     uniqueID: 0
     locked: 0
+  - name: 'Sorting Layer '
+    uniqueID: 4161609655
+    locked: 0

@@ -12,6 +12,6 @@ public class CameraShaker : MonoBehaviour {
 	
 	void LateUpdate () {
         this.transform.Translate(0.1f,0.0f,0.0f);
-        Debug.Log(this.transform.localPosition);
+        //Debug.Log(this.transform.localPosition);
 	}
 }

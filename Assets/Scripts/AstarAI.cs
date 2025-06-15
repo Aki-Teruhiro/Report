@@ -15,6 +15,6 @@ public class AstarAI : MonoBehaviour {
     }
     
     public void MyCompleteFunction (Path p) {
-        Debug.Log ("Yey, we got a path back. Did it have an error? "+p.error);
+        //Debug.Log ("Yey, we got a path back. Did it have an error? "+p.error);
     }
 } 

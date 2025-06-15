@@ -9,116 +9,173 @@ namespace Pathfinding {
 	using Pathfinding.Util;
 	using Pathfinding.Serialization;
 	using Math = System.Math;
+	using System.Linq;
 
-	/** Base class for RecastGraph and NavMeshGraph */
+	/// <summary>Base class for RecastGraph and NavMeshGraph</summary>
 	public abstract class NavmeshBase : NavGraph, INavmesh, INavmeshHolder, ITransformedGraph {
+#if ASTAR_RECAST_LARGER_TILES
+		// Larger tiles
+		public const int VertexIndexMask = 0xFFFFF;
+
+		public const int TileIndexMask = 0x7FF;
+		public const int TileIndexOffset = 20;
+#else
 		// Larger worlds
 		public const int VertexIndexMask = 0xFFF;
 
 		public const int TileIndexMask = 0x7FFFF;
 		public const int TileIndexOffset = 12;
+#endif
 
-		/** Size of the bounding box. */
+		/// <summary>Size of the bounding box.</summary>
 		[JsonMember]
 		public Vector3 forcedBoundsSize = new Vector3(100, 40, 100);
 
-		/** Size of a tile in world units along the X axis */
+		/// <summary>Size of a tile in world units along the X axis</summary>
 		public abstract float TileWorldSizeX { get; }
 
-		/** Size of a tile in world units along the Z axis */
+		/// <summary>Size of a tile in world units along the Z axis</summary>
 		public abstract float TileWorldSizeZ { get; }
 
-		/** Maximum (vertical) distance between the sides of two nodes for them to be connected across a tile edge.
-		 * When tiles are connected to each other, the nodes sometimes do not line up perfectly
-		 * so some allowance must be made to allow tiles that do not match exactly to be connected with each other.
-		 */
+		/// <summary>
+		/// Maximum (vertical) distance between the sides of two nodes for them to be connected across a tile edge.
+		/// When tiles are connected to each other, the nodes sometimes do not line up perfectly
+		/// so some allowance must be made to allow tiles that do not match exactly to be connected with each other.
+		/// </summary>
 		protected abstract float MaxTileConnectionEdgeDistance { get; }
 
-		/** Show an outline of the polygons in the Unity Editor */
+		/// <summary>Show an outline of the polygons in the Unity Editor</summary>
 		[JsonMember]
 		public bool showMeshOutline = true;
 
-		/** Show the connections between the polygons in the Unity Editor */
+		/// <summary>Show the connections between the polygons in the Unity Editor</summary>
 		[JsonMember]
 		public bool showNodeConnections;
 
-		/** Show the surface of the navmesh */
+		/// <summary>Show the surface of the navmesh</summary>
 		[JsonMember]
-		public bool showMeshSurface;
+		public bool showMeshSurface = true;
 
-		/** Number of tiles along the X-axis */
+		/// <summary>Number of tiles along the X-axis</summary>
 		public int tileXCount;
-		/** Number of tiles along the Z-axis */
+		/// <summary>Number of tiles along the Z-axis</summary>
 		public int tileZCount;
 
-		/** All tiles.
-		 *
-		 * \see #GetTile
-		 */
+		/// <summary>
+		/// All tiles.
+		///
+		/// See: <see cref="GetTile"/>
+		/// </summary>
 		protected NavmeshTile[] tiles;
 
-		/** Perform nearest node searches in XZ space only.
-		 * Recomended for single-layered environments. Faster but can be inaccurate esp. in multilayered contexts.
-		 * You should not use this if the graph is rotated since then the XZ plane no longer corresponds to the ground plane.
-		 */
+		/// <summary>
+		/// Perform nearest node searches in XZ space only.
+		/// Recomended for single-layered environments. Faster but can be inaccurate esp. in multilayered contexts.
+		/// You should not use this if the graph is rotated since then the XZ plane no longer corresponds to the ground plane.
+		///
+		/// This can be important on sloped surfaces. See the image below in which the closest point for each blue point is queried for:
+		/// [Open online documentation to see images]
+		///
+		/// You can also control this using a <see cref="Pathfinding.NNConstraint.distanceXZ field on an NNConstraint"/>.
+		/// </summary>
 		[JsonMember]
 		public bool nearestSearchOnlyXZ;
 
-		/** Currently updating tiles in a batch */
+		/// <summary>
+		/// Should navmesh cuts affect this graph.
+		/// See: <see cref="navmeshUpdateData"/>
+		/// </summary>
+		[JsonMember]
+		public bool enableNavmeshCutting = true;
+
+		/// <summary>
+		/// Handles navmesh cutting.
+		/// See: <see cref="enableNavmeshCutting"/>
+		/// See: <see cref="Pathfinding.NavmeshUpdates"/>
+		/// </summary>
+		internal readonly NavmeshUpdates.NavmeshUpdateSettings navmeshUpdateData;
+
+		/// <summary>Currently updating tiles in a batch</summary>
 		bool batchTileUpdate;
 
-		/** List of tiles updating during batch */
+		/// <summary>List of tiles updating during batch</summary>
 		List<int> batchUpdatedTiles = new List<int>();
 
-		/** Determines how the graph transforms graph space to world space.
-		 * \see #CalculateTransform
-		 */
+		/// <summary>List of nodes that are going to be destroyed as part of a batch update</summary>
+		List<MeshNode> batchNodesToDestroy = new List<MeshNode>();
+
+		/// <summary>
+		/// Determines how the graph transforms graph space to world space.
+		/// See: <see cref="CalculateTransform"/>
+		/// </summary>
 		public GraphTransform transform = new GraphTransform(Matrix4x4.identity);
 
 		GraphTransform ITransformedGraph.transform { get { return transform; } }
 
-		/** Returns a new transform which transforms graph space to world space.
-		 * Does not update the #transform field.
-		 * \see #RelocateNodes(GraphTransform)
-		 */
-		public abstract GraphTransform CalculateTransform ();
+		/// <summary>\copydoc Pathfinding::NavMeshGraph::recalculateNormals</summary>
+		protected abstract bool RecalculateNormals { get; }
 
-		/** Called when tiles have been completely recalculated.
-		 * This is called after scanning the graph and after
-		 * performing graph updates that completely recalculate tiles
-		 * (not ones that simply modify e.g penalties).
-		 * It is not called after NavmeshCut updates.
-		 */
+		/// <summary>
+		/// Returns a new transform which transforms graph space to world space.
+		/// Does not update the <see cref="transform"/> field.
+		/// See: <see cref="RelocateNodes(GraphTransform)"/>
+		/// </summary>
+		public abstract GraphTransform CalculateTransform();
+
+		/// <summary>
+		/// Called when tiles have been completely recalculated.
+		/// This is called after scanning the graph and after
+		/// performing graph updates that completely recalculate tiles
+		/// (not ones that simply modify e.g penalties).
+		/// It is not called after NavmeshCut updates.
+		/// </summary>
 		public System.Action<NavmeshTile[]> OnRecalculatedTiles;
 
-		/** Tile at the specified x, z coordinate pair.
-		 * The first tile is at (0,0), the last tile at (tileXCount-1, tileZCount-1).
-		 */
+		/// <summary>
+		/// Tile at the specified x, z coordinate pair.
+		/// The first tile is at (0,0), the last tile at (tileXCount-1, tileZCount-1).
+		///
+		/// <code>
+		/// var graph = AstarPath.active.data.recastGraph;
+		/// int tileX = 5;
+		/// int tileZ = 8;
+		/// NavmeshTile tile = graph.GetTile(tileX, tileZ);
+		///
+		/// for (int i = 0; i < tile.nodes.Length; i++) {
+		///     // ...
+		/// }
+		/// // or you can access the nodes like this:
+		/// tile.GetNodes(node => {
+		///     // ...
+		/// });
+		/// </code>
+		/// </summary>
 		public NavmeshTile GetTile (int x, int z) {
 			return tiles[x + z * tileXCount];
 		}
 
-		/** Vertex coordinate for the specified vertex index.
-		 *
-		 * \throws IndexOutOfRangeException if the vertex index is invalid.
-		 * \throws NullReferenceException if the tile the vertex is in is not calculated.
-		 *
-		 * \see NavmeshTile.GetVertex
-		 */
+		/// <summary>
+		/// Vertex coordinate for the specified vertex index.
+		///
+		/// \throws IndexOutOfRangeException if the vertex index is invalid.
+		/// \throws NullReferenceException if the tile the vertex is in is not calculated.
+		///
+		/// See: NavmeshTile.GetVertex
+		/// </summary>
 		public Int3 GetVertex (int index) {
 			int tileIndex = (index >> TileIndexOffset) & TileIndexMask;
 
 			return tiles[tileIndex].GetVertex(index);
 		}
 
-		/** Vertex coordinate in graph space for the specified vertex index */
+		/// <summary>Vertex coordinate in graph space for the specified vertex index</summary>
 		public Int3 GetVertexInGraphSpace (int index) {
 			int tileIndex = (index >> TileIndexOffset) & TileIndexMask;
 
 			return tiles[tileIndex].GetVertexInGraphSpace(index);
 		}
 
-		/** Tile index from a vertex index */
+		/// <summary>Tile index from a vertex index</summary>
 		public static int GetTileIndex (int index) {
 			return (index >> TileIndexOffset) & TileIndexMask;
 		}
@@ -127,30 +184,33 @@ namespace Pathfinding {
 			return index & VertexIndexMask;
 		}
 
-		/** Tile coordinates from a tile index */
+		/// <summary>Tile coordinates from a tile index</summary>
 		public void GetTileCoordinates (int tileIndex, out int x, out int z) {
 			//z = System.Math.DivRem (tileIndex, tileXCount, out x);
 			z = tileIndex/tileXCount;
 			x = tileIndex - z*tileXCount;
 		}
 
-		/** All tiles.
-		 * \warning Do not modify this array
-		 */
+		/// <summary>
+		/// All tiles.
+		/// Warning: Do not modify this array
+		/// </summary>
 		public NavmeshTile[] GetTiles () {
 			return tiles;
 		}
 
-		/** Returns an XZ bounds object with the bounds of a group of tiles.
-		 * The bounds object is defined in world units.
-		 */
+		/// <summary>
+		/// Returns a bounds object with the bounding box of a group of tiles.
+		/// The bounding box is defined in world space.
+		/// </summary>
 		public Bounds GetTileBounds (IntRect rect) {
 			return GetTileBounds(rect.xmin, rect.ymin, rect.Width, rect.Height);
 		}
 
-		/** Returns an XZ bounds object with the bounds of a group of tiles.
-		 * The bounds object is defined in world units.
-		 */
+		/// <summary>
+		/// Returns a bounds object with the bounding box of a group of tiles.
+		/// The bounding box is defined in world space.
+		/// </summary>
 		public Bounds GetTileBounds (int x, int z, int width = 1, int depth = 1) {
 			return transform.Transform(GetTileBoundsInGraphSpace(x, z, width, depth));
 		}
@@ -159,7 +219,7 @@ namespace Pathfinding {
 			return GetTileBoundsInGraphSpace(rect.xmin, rect.ymin, rect.Width, rect.Height);
 		}
 
-		/** Returns an XZ bounds object with the bounds of a group of tiles in graph space */
+		/// <summary>Returns an XZ bounds object with the bounds of a group of tiles in graph space</summary>
 		public Bounds GetTileBoundsInGraphSpace (int x, int z, int width = 1, int depth = 1) {
 			var b = new Bounds();
 
@@ -170,17 +230,18 @@ namespace Pathfinding {
 			return b;
 		}
 
-		/** Returns the tile coordinate which contains the point \a p.
-		 * It is not necessarily a valid tile (i.e it could be out of bounds).
-		 */
-		public Int2 GetTileCoordinates (Vector3 p) {
-			p = transform.InverseTransform(p);
-			p.x /= TileWorldSizeX;
-			p.z /= TileWorldSizeZ;
-			return new Int2((int)p.x, (int)p.z);
+		/// <summary>
+		/// Returns the tile coordinate which contains the specified position.
+		/// It is not necessarily a valid tile (i.e it could be out of bounds).
+		/// </summary>
+		public Int2 GetTileCoordinates (Vector3 position) {
+			position = transform.InverseTransform(position);
+			position.x /= TileWorldSizeX;
+			position.z /= TileWorldSizeZ;
+			return new Int2((int)position.x, (int)position.z);
 		}
 
-		public override void OnDestroy () {
+		protected override void OnDestroy () {
 			base.OnDestroy();
 
 			// Cleanup
@@ -197,26 +258,27 @@ namespace Pathfinding {
 			RelocateNodes(deltaMatrix * transform);
 		}
 
-		/** Moves the nodes in this graph.
-		 * Moves all the nodes in such a way that the specified transform is the new graph space to world space transformation for the graph.
-		 * You usually use this together with the #CalculateTransform method.
-		 *
-		 * So for example if you want to move and rotate all your nodes in e.g a recast graph you can do
-		 * \code
-		 * var graph = AstarPath.data.recastGraph;
-		 * graph.rotation = new Vector3(45, 0, 0);
-		 * graph.forcedBoundsCenter = new Vector3(20, 10, 10);
-		 * var transform = graph.CalculateTransform();
-		 * graph.RelocateNodes(transform);
-		 * \endcode
-		 * This will move all the nodes to new positions as if the new graph settings had been there from the start.
-		 *
-		 * \note RelocateNodes(deltaMatrix) is not equivalent to RelocateNodes(new GraphTransform(deltaMatrix)).
-		 *  The overload which takes a matrix multiplies all existing node positions with the matrix while this
-		 *  overload does not take into account the current positions of the nodes.
-		 *
-		 * \see #CalculateTransform
-		 */
+		/// <summary>
+		/// Moves the nodes in this graph.
+		/// Moves all the nodes in such a way that the specified transform is the new graph space to world space transformation for the graph.
+		/// You usually use this together with the <see cref="CalculateTransform"/> method.
+		///
+		/// So for example if you want to move and rotate all your nodes in e.g a recast graph you can do
+		/// <code>
+		/// var graph = AstarPath.data.recastGraph;
+		/// graph.rotation = new Vector3(45, 0, 0);
+		/// graph.forcedBoundsCenter = new Vector3(20, 10, 10);
+		/// var transform = graph.CalculateTransform();
+		/// graph.RelocateNodes(transform);
+		/// </code>
+		/// This will move all the nodes to new positions as if the new graph settings had been there from the start.
+		///
+		/// Note: RelocateNodes(deltaMatrix) is not equivalent to RelocateNodes(new GraphTransform(deltaMatrix)).
+		///  The overload which takes a matrix multiplies all existing node positions with the matrix while this
+		///  overload does not take into account the current positions of the nodes.
+		///
+		/// See: <see cref="CalculateTransform"/>
+		/// </summary>
 		public void RelocateNodes (GraphTransform newTransform) {
 			transform = newTransform;
 			if (tiles != null) {
@@ -237,8 +299,8 @@ namespace Pathfinding {
 			}
 		}
 
-		/** Creates a single new empty tile */
-		protected static NavmeshTile NewEmptyTile (int x, int z) {
+		/// <summary>Creates a single new empty tile</summary>
+		protected NavmeshTile NewEmptyTile (int x, int z) {
 			return new NavmeshTile {
 					   x = x,
 					   z = z,
@@ -248,7 +310,8 @@ namespace Pathfinding {
 					   vertsInGraphSpace = new Int3[0],
 					   tris = new int[0],
 					   nodes = new TriangleMeshNode[0],
-					   bbTree = ObjectPool<BBTree>.Claim()
+					   bbTree = ObjectPool<BBTree>.Claim(),
+					   graph = this,
 			};
 		}
 
@@ -265,20 +328,22 @@ namespace Pathfinding {
 			}
 		}
 
-		/** Returns a rect containing the indices of all tiles touching the specified bounds */
-		public IntRect GetTouchingTiles (Bounds bounds) {
+		/// <summary>
+		/// Returns a rect containing the indices of all tiles touching the specified bounds.
+		/// If a margin is passed, the bounding box in graph space is expanded by that amount in every direction.
+		/// </summary>
+		public IntRect GetTouchingTiles (Bounds bounds, float margin = 0) {
 			bounds = transform.InverseTransform(bounds);
 
 			// Calculate world bounds of all affected tiles
-			var r = new IntRect(Mathf.FloorToInt(bounds.min.x / TileWorldSizeX), Mathf.FloorToInt(bounds.min.z / TileWorldSizeZ), Mathf.FloorToInt(bounds.max.x / TileWorldSizeX), Mathf.FloorToInt(bounds.max.z / TileWorldSizeZ));
+			var r = new IntRect(Mathf.FloorToInt((bounds.min.x - margin) / TileWorldSizeX), Mathf.FloorToInt((bounds.min.z - margin) / TileWorldSizeZ), Mathf.FloorToInt((bounds.max.x + margin) / TileWorldSizeX), Mathf.FloorToInt((bounds.max.z + margin) / TileWorldSizeZ));
 			// Clamp to bounds
 			r = IntRect.Intersection(r, new IntRect(0, 0, tileXCount-1, tileZCount-1));
 			return r;
 		}
 
-		/** Returns a rect containing the indices of all tiles touching the specified bounds.
-		 * \param rect Graph space rectangle (in graph space all tiles are on the XZ plane regardless of graph rotation and other transformations, the first tile has a corner at the origin)
-		 */
+		/// <summary>Returns a rect containing the indices of all tiles touching the specified bounds.</summary>
+		/// <param name="rect">Graph space rectangle (in graph space all tiles are on the XZ plane regardless of graph rotation and other transformations, the first tile has a corner at the origin)</param>
 		public IntRect GetTouchingTilesInGraphSpace (Rect rect) {
 			// Calculate world bounds of all affected tiles
 			var r = new IntRect(Mathf.FloorToInt(rect.xMin / TileWorldSizeX), Mathf.FloorToInt(rect.yMin / TileWorldSizeZ), Mathf.FloorToInt(rect.xMax / TileWorldSizeX), Mathf.FloorToInt(rect.yMax / TileWorldSizeZ));
@@ -288,10 +353,11 @@ namespace Pathfinding {
 			return r;
 		}
 
-		/** Returns a rect containing the indices of all tiles by rounding the specified bounds to tile borders.
-		 * This is different from GetTouchingTiles in that the tiles inside the rectangle returned from this method
-		 * may not contain the whole bounds, while that is guaranteed for GetTouchingTiles.
-		 */
+		/// <summary>
+		/// Returns a rect containing the indices of all tiles by rounding the specified bounds to tile borders.
+		/// This is different from GetTouchingTiles in that the tiles inside the rectangle returned from this method
+		/// may not contain the whole bounds, while that is guaranteed for GetTouchingTiles.
+		/// </summary>
 		public IntRect GetTouchingTilesRound (Bounds bounds) {
 			bounds = transform.InverseTransform(bounds);
 
@@ -379,8 +445,11 @@ namespace Pathfinding {
 			}
 		}
 
+
+		static readonly NNConstraint NNConstraintDistanceXZ = new NNConstraint { distanceXZ = true };
+
 		public override NNInfoInternal GetNearest (Vector3 position, NNConstraint constraint, GraphNode hint) {
-			return GetNearestForce(position, null);
+			return GetNearestForce(position, constraint != null && constraint.distanceXZ ? NNConstraintDistanceXZ : null);
 		}
 
 		public override NNInfoInternal GetNearestForce (Vector3 position, NNConstraint constraint) {
@@ -445,20 +514,21 @@ namespace Pathfinding {
 			return best;
 		}
 
-		/** Finds the first node which contains \a position.
-		 * "Contains" is defined as \a position is inside the triangle node when seen from above. So only XZ space matters.
-		 * In case of a multilayered environment, which node of the possibly several nodes
-		 * containing the point is undefined.
-		 *
-		 * Returns null if there was no node containing the point. This serves as a quick
-		 * check for "is this point on the navmesh or not".
-		 *
-		 * Note that the behaviour of this method is distinct from the GetNearest method.
-		 * The GetNearest method will return the closest node to a point,
-		 * which is not necessarily the one which contains it in XZ space.
-		 *
-		 * \see GetNearest
-		 */
+		/// <summary>
+		/// Finds the first node which contains position.
+		/// "Contains" is defined as position is inside the triangle node when seen from above. So only XZ space matters.
+		/// In case of a multilayered environment, which node of the possibly several nodes
+		/// containing the point is undefined.
+		///
+		/// Returns null if there was no node containing the point. This serves as a quick
+		/// check for "is this point on the navmesh or not".
+		///
+		/// Note that the behaviour of this method is distinct from the GetNearest method.
+		/// The GetNearest method will return the closest node to a point,
+		/// which is not necessarily the one which contains it in XZ space.
+		///
+		/// See: GetNearest
+		/// </summary>
 		public GraphNode PointOnNavmesh (Vector3 position, NNConstraint constraint) {
 			if (tiles == null) return null;
 
@@ -477,7 +547,7 @@ namespace Pathfinding {
 			return null;
 		}
 
-		/** Fills graph with tiles created by NewEmptyTile */
+		/// <summary>Fills graph with tiles created by NewEmptyTile</summary>
 		protected void FillWithEmptyTiles () {
 			for (int z = 0; z < tileZCount; z++) {
 				for (int x = 0; x < tileXCount; x++) {
@@ -486,13 +556,15 @@ namespace Pathfinding {
 			}
 		}
 
-		/** Create connections between all nodes.
-		 * \version Since 3.7.6 the implementation is thread safe
-		 */
+		/// <summary>
+		/// Create connections between all nodes.
+		/// Version: Since 3.7.6 the implementation is thread safe
+		/// </summary>
 		protected static void CreateNodeConnections (TriangleMeshNode[] nodes) {
 			List<Connection> connections = ListPool<Connection>.Claim();
 
 			var nodeRefs = ObjectPoolSimple<Dictionary<Int2, int> >.Claim();
+
 			nodeRefs.Clear();
 
 			// Build node neighbours
@@ -530,12 +602,13 @@ namespace Pathfinding {
 						int bv = other.GetVertexCount();
 
 						for (int b = 0; b < bv; b++) {
-							/** \todo This will fail on edges which are only partially shared */
+							/// <summary>TODO: This will fail on edges which are only partially shared</summary>
 							if (other.GetVertexIndex(b) == second && other.GetVertexIndex((b+1) % bv) == first) {
-								connections.Add(new Connection {
-									node = other,
-									cost = (uint)(node.position - other.position).costMagnitude
-								});
+								connections.Add(new Connection(
+									other,
+									(uint)(node.position - other.position).costMagnitude,
+									(byte)a
+									));
 								break;
 							}
 						}
@@ -543,16 +616,18 @@ namespace Pathfinding {
 				}
 
 				node.connections = connections.ToArrayFromPool();
+				node.SetConnectivityDirty();
 			}
 
 			nodeRefs.Clear();
 			ObjectPoolSimple<Dictionary<Int2, int> >.Release(ref nodeRefs);
-			ListPool<Connection>.Release(connections);
+			ListPool<Connection>.Release(ref connections);
 		}
 
-		/** Generate connections between the two tiles.
-		 * The tiles must be adjacent.
-		 */
+		/// <summary>
+		/// Generate connections between the two tiles.
+		/// The tiles must be adjacent.
+		/// </summary>
 		protected void ConnectTiles (NavmeshTile tile1, NavmeshTile tile2) {
 			if (tile1 == null || tile2 == null) return;
 
@@ -594,9 +669,36 @@ namespace Pathfinding {
 			// Midpoint between the two tiles
 			int midpoint = (int)Math.Round((Math.Max(t1coord, t2coord) * tileWorldSize) * Int3.Precision);
 
+#if ASTARDEBUG
+			Vector3 v1 = new Vector3(-100, 0, -100);
+			Vector3 v2 = new Vector3(100, 0, 100);
+			v1[coord] = midpoint*Int3.PrecisionFactor;
+			v2[coord] = midpoint*Int3.PrecisionFactor;
+
+			Debug.DrawLine(v1, v2, Color.magenta);
+#endif
 
 			TriangleMeshNode[] nodes1 = tile1.nodes;
 			TriangleMeshNode[] nodes2 = tile2.nodes;
+
+			// Find all nodes of the second tile which are adjacent to the border between the tiles.
+			// This is used to speed up the matching process (the impact can be very significant for large tiles, but is insignificant for small ones).
+			TriangleMeshNode[] closeToEdge = ArrayPool<TriangleMeshNode>.Claim(nodes2.Length);
+			int numCloseToEdge = 0;
+			for (int j = 0; j < nodes2.Length; j++) {
+				TriangleMeshNode nodeB = nodes2[j];
+				int bVertexCount = nodeB.GetVertexCount();
+				for (int b = 0; b < bVertexCount; b++) {
+					Int3 bVertex1 = nodeB.GetVertexInGraphSpace(b);
+					Int3 bVertex2 = nodeB.GetVertexInGraphSpace((b+1) % bVertexCount);
+					if (Math.Abs(bVertex1[coord] - midpoint) < 2 && Math.Abs(bVertex2[coord] - midpoint) < 2) {
+						closeToEdge[numCloseToEdge] = nodes2[j];
+						numCloseToEdge++;
+						break;
+					}
+				}
+			}
+
 
 			// Find adjacent nodes on the border between the tiles
 			for (int i = 0; i < nodes1.Length; i++) {
@@ -617,12 +719,12 @@ namespace Pathfinding {
 						// Degenerate edge
 						if (minalt == maxalt) continue;
 
-						for (int j = 0; j < nodes2.Length; j++) {
-							TriangleMeshNode nodeB = nodes2[j];
+						for (int j = 0; j < numCloseToEdge; j++) {
+							TriangleMeshNode nodeB = closeToEdge[j];
 							int bVertexCount = nodeB.GetVertexCount();
 							for (int b = 0; b < bVertexCount; b++) {
 								Int3 bVertex1 = nodeB.GetVertexInGraphSpace(b);
-								Int3 bVertex2 = nodeB.GetVertexInGraphSpace((b+1) % aVertexCount);
+								Int3 bVertex2 = nodeB.GetVertexInGraphSpace((b+1) % bVertexCount);
 								if (Math.Abs(bVertex1[coord] - midpoint) < 2 && Math.Abs(bVertex2[coord] - midpoint) < 2) {
 									int minalt2 = Math.Min(bVertex1[altcoord], bVertex2[altcoord]);
 									int maxalt2 = Math.Max(bVertex1[altcoord], bVertex2[altcoord]);
@@ -638,8 +740,8 @@ namespace Pathfinding {
 											VectorMath.SqrDistanceSegmentSegment((Vector3)aVertex1, (Vector3)aVertex2, (Vector3)bVertex1, (Vector3)bVertex2) < MaxTileConnectionEdgeDistance*MaxTileConnectionEdgeDistance) {
 											uint cost = (uint)(nodeA.position - nodeB.position).costMagnitude;
 
-											nodeA.AddConnection(nodeB, cost);
-											nodeB.AddConnection(nodeA, cost);
+											nodeA.AddConnection(nodeB, cost, a);
+											nodeB.AddConnection(nodeA, cost, b);
 										}
 									}
 								}
@@ -648,122 +750,186 @@ namespace Pathfinding {
 					}
 				}
 			}
+
+			ArrayPool<TriangleMeshNode>.Release(ref closeToEdge);
 		}
 
-		/** Start batch updating of tiles.
-		 * During batch updating, tiles will not be connected if they are updating with ReplaceTile.
-		 * When ending batching, all affected tiles will be connected.
-		 * This is faster than not using batching.
-		 */
+		/// <summary>
+		/// Start batch updating of tiles.
+		/// During batch updating, tiles will not be connected if they are updating with ReplaceTile.
+		/// When ending batching, all affected tiles will be connected.
+		/// This is faster than not using batching.
+		/// </summary>
 		public void StartBatchTileUpdate () {
 			if (batchTileUpdate) throw new System.InvalidOperationException("Calling StartBatchLoad when batching is already enabled");
 			batchTileUpdate = true;
 		}
 
-		/** End batch updating of tiles.
-		 * During batch updating, tiles will not be connected if they are updating with ReplaceTile.
-		 * When ending batching, all affected tiles will be connected.
-		 * This is faster than not using batching.
-		 */
+		/// <summary>
+		/// Destroy several nodes simultaneously.
+		/// This is faster than simply looping through the nodes and calling the node.Destroy method because some optimizations
+		/// relating to how connections are removed can be optimized.
+		/// </summary>
+		void DestroyNodes (List<MeshNode> nodes) {
+			for (int i = 0; i < batchNodesToDestroy.Count; i++) {
+				batchNodesToDestroy[i].TemporaryFlag1 = true;
+			}
+
+			for (int i = 0; i < batchNodesToDestroy.Count; i++) {
+				var node = batchNodesToDestroy[i];
+				for (int j = 0; j < node.connections.Length; j++) {
+					var neighbour = node.connections[j].node;
+					if (!neighbour.TemporaryFlag1) {
+						neighbour.RemoveConnection(node);
+					}
+				}
+
+				// Remove the connections array explicitly for performance.
+				// Otherwise the Destroy method will try to remove the connections in both directions one by one which is slow.
+				ArrayPool<Connection>.Release(ref node.connections, true);
+				node.Destroy();
+			}
+		}
+
+		void TryConnect (int tileIdx1, int tileIdx2) {
+			// If both tiles were flagged, then only connect if tileIdx1 < tileIdx2 to make sure we don't connect the tiles twice
+			// as this method will be called with swapped arguments as well.
+			if (tiles[tileIdx1].flag && tiles[tileIdx2].flag && tileIdx1 >= tileIdx2) return;
+			ConnectTiles(tiles[tileIdx1], tiles[tileIdx2]);
+		}
+
+		/// <summary>
+		/// End batch updating of tiles.
+		/// During batch updating, tiles will not be connected if they are updating with ReplaceTile.
+		/// When ending batching, all affected tiles will be connected.
+		/// This is faster than not using batching.
+		/// </summary>
 		public void EndBatchTileUpdate () {
-			if (!batchTileUpdate) throw new System.InvalidOperationException("Calling EndBatchLoad when batching not enabled");
+			if (!batchTileUpdate) throw new System.InvalidOperationException("Calling EndBatchTileUpdate when batching had not yet been started");
 
 			batchTileUpdate = false;
 
-			int tw = tileXCount;
-			int td = tileZCount;
-
-			//Clear all flags
-			for (int z = 0; z < td; z++) {
-				for (int x = 0; x < tw; x++) {
-					tiles[x + z*tileXCount].flag = false;
-				}
-			}
+			DestroyNodes(batchNodesToDestroy);
+			batchNodesToDestroy.ClearFast();
 
 			for (int i = 0; i < batchUpdatedTiles.Count; i++) tiles[batchUpdatedTiles[i]].flag = true;
 
-			for (int z = 0; z < td; z++) {
-				for (int x = 0; x < tw; x++) {
-					if (x < tw-1
-						&& (tiles[x + z*tileXCount].flag || tiles[x+1 + z*tileXCount].flag)
-						&& tiles[x + z*tileXCount] != tiles[x+1 + z*tileXCount]) {
-						ConnectTiles(tiles[x + z*tileXCount], tiles[x+1 + z*tileXCount]);
-					}
-
-					if (z < td-1
-						&& (tiles[x + z*tileXCount].flag || tiles[x + (z+1)*tileXCount].flag)
-						&& tiles[x + z*tileXCount] != tiles[x + (z+1)*tileXCount]) {
-						ConnectTiles(tiles[x + z*tileXCount], tiles[x + (z+1)*tileXCount]);
-					}
-				}
+			for (int i = 0; i < batchUpdatedTiles.Count; i++) {
+				int x = batchUpdatedTiles[i] % tileXCount, z = batchUpdatedTiles[i] / tileXCount;
+				if (x > 0) TryConnect(batchUpdatedTiles[i], batchUpdatedTiles[i] - 1);
+				if (x < tileXCount - 1) TryConnect(batchUpdatedTiles[i], batchUpdatedTiles[i] + 1);
+				if (z > 0) TryConnect(batchUpdatedTiles[i], batchUpdatedTiles[i] - tileXCount);
+				if (z < tileZCount - 1) TryConnect(batchUpdatedTiles[i], batchUpdatedTiles[i] + tileXCount);
 			}
 
-			batchUpdatedTiles.Clear();
+			for (int i = 0; i < batchUpdatedTiles.Count; i++) tiles[batchUpdatedTiles[i]].flag = false;
+
+			batchUpdatedTiles.ClearFast();
 		}
 
-		/** Clear all tiles within the rectangle with one corner at (x,z), width w and depth d */
-		protected void ClearTiles (int x, int z, int w, int d) {
-			for (int cz = z; cz < z+d; cz++) {
-				for (int cx = x; cx < x+w; cx++) {
-					int tileIndex = cx + cz*tileXCount;
-					NavmeshTile otile = tiles[tileIndex];
-					if (otile == null) continue;
+		/// <summary>
+		/// Clear the tile at the specified coordinate.
+		/// Must be called during a batch update, see <see cref="StartBatchTileUpdate"/>.
+		/// </summary>
+		protected void ClearTile (int x, int z) {
+			if (!batchTileUpdate) throw new System.Exception("Must be called during a batch update. See StartBatchTileUpdate");
+			var tile = GetTile(x, z);
+			if (tile == null) return;
+			var nodes = tile.nodes;
+			for (int i = 0; i < nodes.Length; i++) {
+				if (nodes[i] != null) batchNodesToDestroy.Add(nodes[i]);
+			}
+			ObjectPool<BBTree>.Release(ref tile.bbTree);
+			// TODO: Pool tile object and various arrays in it?
+			tiles[x + z*tileXCount] = null;
+		}
 
-					otile.Destroy();
+		/// <summary>Temporary buffer used in <see cref="PrepareNodeRecycling"/></summary>
+		Dictionary<int, int> nodeRecyclingHashBuffer = new Dictionary<int, int>();
 
-					for (int qz = otile.z; qz < otile.z+otile.d; qz++) {
-						for (int qx = otile.x; qx < otile.x+otile.w; qx++) {
-							NavmeshTile qtile = tiles[qx + qz*tileXCount];
-							if (qtile == null || qtile != otile) throw new System.Exception("This should not happen");
+		/// <summary>
+		/// Reuse nodes that keep the exact same vertices after a tile replacement.
+		/// The reused nodes will be added to the recycledNodeBuffer array at the index corresponding to the
+		/// indices in the triangle array that its vertices uses.
+		///
+		/// All connections on the reused nodes will be removed except ones that go to other graphs.
+		/// The reused nodes will be removed from the tile by replacing it with a null slot in the node array.
+		///
+		/// See: <see cref="ReplaceTile"/>
+		/// </summary>
+		void PrepareNodeRecycling (int x, int z, Int3[] verts, int[] tris, TriangleMeshNode[] recycledNodeBuffer) {
+			NavmeshTile tile = GetTile(x, z);
 
-							if (qz < z || qz >= z+d || qx < x || qx >= x+w) {
-								// if out of this tile's bounds, replace with empty tile
-								tiles[qx + qz*tileXCount] = NewEmptyTile(qx, qz);
+			if (tile == null || tile.nodes.Length == 0) return;
+			var nodes = tile.nodes;
+			var recycling = nodeRecyclingHashBuffer;
+			for (int i = 0, j = 0; i < tris.Length; i += 3, j++) {
+				recycling[verts[tris[i+0]].GetHashCode() + verts[tris[i+1]].GetHashCode() + verts[tris[i+2]].GetHashCode()] = j;
+			}
+			var connectionsToKeep = ListPool<Connection>.Claim();
 
-								if (batchTileUpdate) {
-									batchUpdatedTiles.Add(qx + qz*tileXCount);
-								}
-							} else {
-								//Will be replaced by the new tile
-								tiles[qx + qz*tileXCount] = null;
+			for (int i = 0; i < nodes.Length; i++) {
+				var node = nodes[i];
+				Int3 v0, v1, v2;
+				node.GetVerticesInGraphSpace(out v0, out v1, out v2);
+				var hash = v0.GetHashCode() + v1.GetHashCode() + v2.GetHashCode();
+				int newNodeIndex;
+				if (recycling.TryGetValue(hash, out newNodeIndex)) {
+					// Technically we should check for a cyclic permutations of the vertices (e.g node a,b,c could become node b,c,a)
+					// but in almost all cases the vertices will keep the same order. Allocating one or two extra nodes isn't such a big deal.
+					if (verts[tris[3*newNodeIndex+0]] == v0 && verts[tris[3*newNodeIndex+1]] == v1 && verts[tris[3*newNodeIndex+2]] == v2) {
+						recycledNodeBuffer[newNodeIndex] = node;
+						// Remove the node from the tile
+						nodes[i] = null;
+						// Only keep connections to nodes on other graphs
+						// Usually there are no connections to nodes to other graphs and this is faster than removing all connections them one by one
+						for (int j = 0; j < node.connections.Length; j++) {
+							if (node.connections[j].node.GraphIndex != node.GraphIndex) {
+								connectionsToKeep.Add(node.connections[j]);
 							}
+						}
+						ArrayPool<Connection>.Release(ref node.connections, true);
+						if (connectionsToKeep.Count > 0) {
+							node.connections = connectionsToKeep.ToArrayFromPool();
+							node.SetConnectivityDirty();
+							connectionsToKeep.Clear();
 						}
 					}
 				}
 			}
+
+			recycling.Clear();
+			ListPool<Connection>.Release(ref connectionsToKeep);
 		}
 
-		/** Replace tile at index with nodes created from specified navmesh.
-		 * \see StartBatchTileUpdating
-		 */
+		/// <summary>
+		/// Replace tile at index with nodes created from specified navmesh.
+		/// This will create new nodes and link them to the adjacent tile (unless batching has been started in which case that will be done when batching ends).
+		///
+		/// The vertices are assumed to be in 'tile space', that is being in a rectangle with
+		/// one corner at the origin and one at (<see cref="TileWorldSizeX"/>, 0, <see cref="TileWorldSizeZ)"/>.
+		///
+		/// Note: The vertex and triangle arrays may be modified and will be stored with the tile data.
+		/// do not modify them after this method has been called.
+		///
+		/// See: <see cref="StartBatchTileUpdate"/>
+		/// </summary>
 		public void ReplaceTile (int x, int z, Int3[] verts, int[] tris) {
-			ReplaceTile(x, z, 1, 1, verts, tris);
-		}
+			int w = 1, d = 1;
 
-		/** Replaces a tile with a new mesh.
-		 * This will create new nodes and link them to the adjacent tile (unless batching has been started in which case that will be done when batching ends).
-		 *
-		 * The vertices are assumed to be in 'tile space', that is being in a rectangle with
-		 * one corner at the origin and one at (#TileWorldSizeX, 0, #TileWorldSizeZ).
-		 *
-		 * \note The vertex and triangle arrays may be modified and will be stored with the tile data.
-		 * do not modify them after this method has been called.
-		 */
-		public void ReplaceTile (int x, int z, int w, int d, Int3[] verts, int[] tris) {
 			if (x + w > tileXCount || z+d > tileZCount || x < 0 || z < 0) {
 				throw new System.ArgumentException("Tile is placed at an out of bounds position or extends out of the graph bounds ("+x+", " + z + " [" + w + ", " + d+ "] " + tileXCount + " " + tileZCount + ")");
 			}
 
-			if (w < 1 || d < 1) throw new System.ArgumentException("width and depth must be greater or equal to 1. Was " + w + ", " + d);
 			if (tris.Length % 3 != 0) throw new System.ArgumentException("Triangle array's length must be a multiple of 3 (tris)");
-			if (verts.Length > 0xFFFF) throw new System.ArgumentException("Too many vertices per tile (more than 65535). Try using a smaller tile size.");
+			if (verts.Length > VertexIndexMask) {
+				Debug.LogError("Too many vertices in the tile (" + verts.Length + " > " + VertexIndexMask +")\nYou can enable ASTAR_RECAST_LARGER_TILES under the 'Optimizations' tab in the A* Inspector to raise this limit. Or you can use a smaller tile size to reduce the likelihood of this happening.");
+				verts = new Int3[0];
+				tris = new int[0];
+			}
 
-			Profiler.BeginSample("Clear Previous Tiles");
-
-			// Remove previous tiles
-			ClearTiles(x, z, w, d);
-
-			Profiler.EndSample();
+			var wasNotBatching = !batchTileUpdate;
+			if (wasNotBatching) StartBatchTileUpdate();
 			Profiler.BeginSample("Tile Initialization");
 
 			//Create a new navmesh tile and assign its settings
@@ -773,7 +939,8 @@ namespace Pathfinding {
 				w = w,
 				d = d,
 				tris = tris,
-				bbTree = ObjectPool<BBTree>.Claim()
+				bbTree = ObjectPool<BBTree>.Claim(),
+				graph = this,
 			};
 
 			if (!Mathf.Approximately(x*TileWorldSizeX*Int3.FloatPrecision, (float)Math.Round(x*TileWorldSizeX*Int3.FloatPrecision))) Debug.LogWarning("Possible numerical imprecision. Consider adjusting tileSize and/or cellSize");
@@ -788,30 +955,29 @@ namespace Pathfinding {
 			tile.verts = (Int3[])verts.Clone();
 			transform.Transform(tile.verts);
 
-			//Here we are faking a new graph
-			//The tile is not added to any graphs yet, but to get the position querys from the nodes
-			//to work correctly (not throw exceptions because the tile is not calculated) we fake a new graph
-			//and direct the position queries directly to the tile
-			int graphIndex = AstarPath.active.data.graphs.Length;
+			Profiler.BeginSample("Clear Previous Tiles");
 
-			TriangleMeshNode.SetNavmeshHolder(graphIndex, tile);
-
-			//This index will be ORed to the triangle indices
-			int tileIndex = x + z*tileXCount;
-			tileIndex <<= TileIndexOffset;
+			// Create a backing array for the new nodes
+			var nodes = tile.nodes = new TriangleMeshNode[tris.Length/3];
+			// Recycle any nodes that are in the exact same spot after replacing the tile.
+			// This also keeps e.g penalties and tags and other connections which might be useful.
+			// It also avoids trashing the paths for the RichAI component (as it will have to immediately recalculate its path
+			// if it discovers that its path contains destroyed nodes).
+			PrepareNodeRecycling(x, z, tile.vertsInGraphSpace, tris, tile.nodes);
+			// Remove previous tiles (except the nodes that were recycled above)
+			ClearTile(x, z);
 
 			Profiler.EndSample();
-
-			if (tile.verts.Length > VertexIndexMask) {
-				Debug.LogError("Too many vertices in the tile (" + tile.verts.Length + " > " + VertexIndexMask +")\nYou can enable ASTAR_RECAST_LARGER_TILES under the 'Optimizations' tab in the A* Inspector to raise this limit.");
-				tiles[tileIndex] = NewEmptyTile(x, z);
-				return;
-			}
+			Profiler.EndSample();
 
 			Profiler.BeginSample("Assign Node Data");
 
+			// Set tile
+			tiles[x + z*tileXCount] = tile;
+			batchUpdatedTiles.Add(x + z*tileXCount);
+
 			// Create nodes and assign triangle indices
-			var nodes = tile.nodes = CreateNodes(tile.tris, tileIndex, (uint)graphIndex);
+			CreateNodes(nodes, tile.tris, x + z*tileXCount, (uint)active.data.GetGraphIndex(this));
 
 			Profiler.EndSample();
 			Profiler.BeginSample("AABBTree Rebuild");
@@ -824,40 +990,25 @@ namespace Pathfinding {
 
 			Profiler.BeginSample("Connect With Neighbours");
 
-			// Set tile
-			for (int cz = z; cz < z+d; cz++) {
-				for (int cx = x; cx < x+w; cx++) {
-					tiles[cx + cz*tileXCount] = tile;
-				}
-			}
-
-			if (batchTileUpdate) {
-				batchUpdatedTiles.Add(x + z*tileXCount);
-			} else {
-				ConnectTileWithNeighbours(tile);
-			}
-
-			//Remove the fake graph
-			TriangleMeshNode.SetNavmeshHolder(graphIndex, null);
-			Profiler.EndSample();
-
-			Profiler.BeginSample("Set graph index");
-
-			//Real graph index
-			//TODO, could this step be changed for this function, is a fake index required?
-			graphIndex = AstarPath.active.data.GetGraphIndex(this);
-
-			for (int i = 0; i < nodes.Length; i++) nodes[i].GraphIndex = (uint)graphIndex;
-
+			if (wasNotBatching) EndBatchTileUpdate();
 			Profiler.EndSample();
 		}
 
-		protected TriangleMeshNode[] CreateNodes (int[] tris, int tileIndex, uint graphIndex) {
-			var nodes = new TriangleMeshNode[tris.Length/3];
+		protected void CreateNodes (TriangleMeshNode[] buffer, int[] tris, int tileIndex, uint graphIndex) {
+			if (buffer == null || buffer.Length < tris.Length/3) throw new System.ArgumentException("buffer must be non null and at least as large as tris.Length/3");
+			// This index will be ORed to the triangle indices
+			tileIndex <<= TileIndexOffset;
 
 			// Create nodes and assign vertex indices
-			for (int i = 0; i < nodes.Length; i++) {
-				var node = nodes[i] = new TriangleMeshNode(active);
+			for (int i = 0; i < buffer.Length; i++) {
+				var node = buffer[i];
+				// Allow the buffer to be partially filled in already to allow for recycling nodes
+				if (node == null) node = buffer[i] = new TriangleMeshNode(active);
+
+				// Reset all relevant fields on the node (even on recycled nodes to avoid exposing internal implementation details)
+				node.Walkable = true;
+				node.Tag = 0;
+				node.Penalty = initialPenalty;
 				node.GraphIndex = graphIndex;
 				// The vertices stored on the node are composed
 				// out of the triangle index and the tile index
@@ -866,18 +1017,18 @@ namespace Pathfinding {
 				node.v2 = tris[i*3+2] | tileIndex;
 
 				// Make sure the triangle is clockwise in graph space (it may not be in world space since the graphs can be rotated)
-				if (!VectorMath.IsClockwiseXZ(node.GetVertexInGraphSpace(0), node.GetVertexInGraphSpace(1), node.GetVertexInGraphSpace(2))) {
-					int tmp = node.v0;
-					node.v0 = node.v2;
-					node.v2 = tmp;
+				// Note that we also modify the original triangle array because if the graph is cached then we will re-initialize the nodes from that array and assume all triangles are clockwise.
+				if (RecalculateNormals && !VectorMath.IsClockwiseXZ(node.GetVertexInGraphSpace(0), node.GetVertexInGraphSpace(1), node.GetVertexInGraphSpace(2))) {
+					Memory.Swap(ref tris[i*3+0], ref tris[i*3+2]);
+					Memory.Swap(ref node.v0, ref node.v2);
 				}
 
-				node.Walkable = true;
-				node.Penalty = initialPenalty;
 				node.UpdatePositionFromVertices();
 			}
+		}
 
-			return nodes;
+		public NavmeshBase () {
+			navmeshUpdateData = new NavmeshUpdates.NavmeshUpdateSettings(this);
 		}
 
 
@@ -894,118 +1045,163 @@ namespace Pathfinding {
 				helper.builder.DrawWireCube(CalculateTransform(), bounds, Color.white);
 			}
 
-			if (tiles != null) {
+			if (tiles != null && (showMeshSurface || showMeshOutline || showNodeConnections)) {
+				var baseHasher = new RetainedGizmos.Hasher(active);
+				baseHasher.AddHash(showMeshOutline ? 1 : 0);
+				baseHasher.AddHash(showMeshSurface ? 1 : 0);
+				baseHasher.AddHash(showNodeConnections ? 1 : 0);
+
+				int startTileIndex = 0;
+				var hasher = baseHasher;
+				var hashedNodes = 0;
+
 				// Update navmesh vizualizations for
 				// the tiles that have been changed
 				for (int i = 0; i < tiles.Length; i++) {
-					// Calculate a hash of the tile
-					var hasher = new RetainedGizmos.Hasher(active);
-					hasher.AddHash(showMeshOutline ? 1 : 0);
-					hasher.AddHash(showMeshSurface ? 1 : 0);
-					hasher.AddHash(showNodeConnections ? 1 : 0);
+					// This may happen if an exception has been thrown when the graph was scanned.
+					// We don't want the gizmo code to start to throw exceptions as well then as
+					// that would obscure the actual source of the error.
+					if (tiles[i] == null) continue;
 
+					// Calculate a hash of the tile
 					var nodes = tiles[i].nodes;
 					for (int j = 0; j < nodes.Length; j++) {
 						hasher.HashNode(nodes[j]);
 					}
+					hashedNodes += nodes.Length;
 
-					if (!gizmos.Draw(hasher)) {
-						using (var helper = gizmos.GetGizmoHelper(active, hasher)) {
-							if (showMeshSurface || showMeshOutline) CreateNavmeshSurfaceVisualization(tiles[i], helper);
-							if (showMeshSurface || showMeshOutline) CreateNavmeshOutlineVisualization(tiles[i], helper);
+					// Note: do not batch more than some large number of nodes at a time.
+					// Also do not batch more than a single "row" of the graph at once
+					// because otherwise a small change in one part of the graph could invalidate
+					// the caches almost everywhere else.
+					// When restricting the caches to row by row a change in a row
+					// will never invalidate the cache in another row.
+					if (hashedNodes > 1024 || (i % tileXCount) == tileXCount - 1 || i == tiles.Length - 1) {
+						if (!gizmos.Draw(hasher)) {
+							using (var helper = gizmos.GetGizmoHelper(active, hasher)) {
+								if (showMeshSurface || showMeshOutline) {
+									CreateNavmeshSurfaceVisualization(tiles, startTileIndex, i + 1, helper);
+									CreateNavmeshOutlineVisualization(tiles, startTileIndex, i + 1, helper);
+								}
 
-							if (showNodeConnections) {
-								for (int j = 0; j < nodes.Length; j++) {
-									helper.DrawConnections(nodes[j]);
+								if (showNodeConnections) {
+									for (int ti = startTileIndex; ti <= i; ti++) {
+										if (tiles[ti] == null) continue;
+
+										var tileNodes = tiles[ti].nodes;
+										for (int j = 0; j < tileNodes.Length; j++) {
+											helper.DrawConnections(tileNodes[j]);
+										}
+									}
 								}
 							}
 						}
-					}
+						gizmos.Draw(hasher);
 
-					gizmos.Draw(hasher);
+						startTileIndex = i + 1;
+						hasher = baseHasher;
+						hashedNodes = 0;
+					}
 				}
 			}
 
 			if (active.showUnwalkableNodes) DrawUnwalkableNodes(active.unwalkableNodeDebugSize);
 		}
 
-		/** Creates a mesh of the surfaces of the navmesh for use in OnDrawGizmos in the editor */
-		void CreateNavmeshSurfaceVisualization (NavmeshTile tile, GraphGizmoHelper helper) {
+		/// <summary>Creates a mesh of the surfaces of the navmesh for use in OnDrawGizmos in the editor</summary>
+		void CreateNavmeshSurfaceVisualization (NavmeshTile[] tiles, int startTile, int endTile, GraphGizmoHelper helper) {
+			int numNodes = 0;
+
+			for (int i = startTile; i < endTile; i++) if (tiles[i] != null) numNodes += tiles[i].nodes.Length;
+
 			// Vertex array might be a bit larger than necessary, but that's ok
-			var vertices = ArrayPool<Vector3>.Claim(tile.nodes.Length*3);
-			var colors = ArrayPool<Color>.Claim(tile.nodes.Length*3);
+			var vertices = ArrayPool<Vector3>.Claim(numNodes*3);
+			var colors = ArrayPool<Color>.Claim(numNodes*3);
+			int offset = 0;
+			for (int i = startTile; i < endTile; i++) {
+				var tile = tiles[i];
+				if (tile == null) continue;
 
-			for (int j = 0; j < tile.nodes.Length; j++) {
-				var node = tile.nodes[j];
-				Int3 v0, v1, v2;
-				node.GetVertices(out v0, out v1, out v2);
-				vertices[j*3 + 0] = (Vector3)v0;
-				vertices[j*3 + 1] = (Vector3)v1;
-				vertices[j*3 + 2] = (Vector3)v2;
+				for (int j = 0; j < tile.nodes.Length; j++) {
+					var node = tile.nodes[j];
+					Int3 v0, v1, v2;
+					node.GetVertices(out v0, out v1, out v2);
+					int index = offset + j*3;
+					vertices[index + 0] = (Vector3)v0;
+					vertices[index + 1] = (Vector3)v1;
+					vertices[index + 2] = (Vector3)v2;
 
-				var color = helper.NodeColor(node);
-				colors[j*3 + 0] = colors[j*3 + 1] = colors[j*3 + 2] = color;
+					var color = helper.NodeColor(node);
+					colors[index + 0] = colors[index + 1] = colors[index + 2] = color;
+				}
+				offset += tile.nodes.Length * 3;
 			}
 
-			if (showMeshSurface) helper.DrawTriangles(vertices, colors, tile.nodes.Length);
-			if (showMeshOutline) helper.DrawWireTriangles(vertices, colors, tile.nodes.Length);
+			if (showMeshSurface) helper.DrawTriangles(vertices, colors, numNodes);
+			if (showMeshOutline) helper.DrawWireTriangles(vertices, colors, numNodes);
 
 			// Return lists to the pool
 			ArrayPool<Vector3>.Release(ref vertices);
 			ArrayPool<Color>.Release(ref colors);
 		}
 
-		/** Creates an outline of the navmesh for use in OnDrawGizmos in the editor */
-		static void CreateNavmeshOutlineVisualization (NavmeshTile tile, GraphGizmoHelper helper) {
+		/// <summary>Creates an outline of the navmesh for use in OnDrawGizmos in the editor</summary>
+		static void CreateNavmeshOutlineVisualization (NavmeshTile[] tiles, int startTile, int endTile, GraphGizmoHelper helper) {
 			var sharedEdges = new bool[3];
 
-			for (int j = 0; j < tile.nodes.Length; j++) {
-				sharedEdges[0] = sharedEdges[1] = sharedEdges[2] = false;
+			for (int i = startTile; i < endTile; i++) {
+				var tile = tiles[i];
+				if (tile == null) continue;
 
-				var node = tile.nodes[j];
-				for (int c = 0; c < node.connections.Length; c++) {
-					var other = node.connections[c].node as TriangleMeshNode;
+				for (int j = 0; j < tile.nodes.Length; j++) {
+					sharedEdges[0] = sharedEdges[1] = sharedEdges[2] = false;
 
-					// Loop through neighbours to figure out which edges are shared
-					if (other != null && other.GraphIndex == node.GraphIndex) {
-						for (int v = 0; v < 3; v++) {
-							for (int v2 = 0; v2 < 3; v2++) {
-								if (node.GetVertexIndex(v) == other.GetVertexIndex((v2+1)%3) && node.GetVertexIndex((v+1)%3) == other.GetVertexIndex(v2)) {
-									// Found a shared edge with the other node
-									sharedEdges[v] = true;
-									v = 3;
-									break;
+					var node = tile.nodes[j];
+					for (int c = 0; c < node.connections.Length; c++) {
+						var other = node.connections[c].node as TriangleMeshNode;
+
+						// Loop through neighbours to figure out which edges are shared
+						if (other != null && other.GraphIndex == node.GraphIndex) {
+							for (int v = 0; v < 3; v++) {
+								for (int v2 = 0; v2 < 3; v2++) {
+									if (node.GetVertexIndex(v) == other.GetVertexIndex((v2+1)%3) && node.GetVertexIndex((v+1)%3) == other.GetVertexIndex(v2)) {
+										// Found a shared edge with the other node
+										sharedEdges[v] = true;
+										v = 3;
+										break;
+									}
 								}
 							}
 						}
 					}
-				}
 
-				var color = helper.NodeColor(node);
-				for (int v = 0; v < 3; v++) {
-					if (!sharedEdges[v]) {
-						helper.builder.DrawLine((Vector3)node.GetVertex(v), (Vector3)node.GetVertex((v+1)%3), color);
+					var color = helper.NodeColor(node);
+					for (int v = 0; v < 3; v++) {
+						if (!sharedEdges[v]) {
+							helper.builder.DrawLine((Vector3)node.GetVertex(v), (Vector3)node.GetVertex((v+1)%3), color);
+						}
 					}
 				}
 			}
 		}
 
-		/** Serializes Node Info.
-		 * Should serialize:
-		 * - Base
-		 *    - Node Flags
-		 *    - Node Penalties
-		 *    - Node
-		 * - Node Positions (if applicable)
-		 * - Any other information necessary to load the graph in-game
-		 * All settings marked with json attributes (e.g JsonMember) have already been
-		 * saved as graph settings and do not need to be handled here.
-		 *
-		 * It is not necessary for this implementation to be forward or backwards compatible.
-		 *
-		 * \see
-		 */
-		public override void SerializeExtraInfo (GraphSerializationContext ctx) {
+		/// <summary>
+		/// Serializes Node Info.
+		/// Should serialize:
+		/// - Base
+		///    - Node Flags
+		///    - Node Penalties
+		///    - Node
+		/// - Node Positions (if applicable)
+		/// - Any other information necessary to load the graph in-game
+		/// All settings marked with json attributes (e.g JsonMember) have already been
+		/// saved as graph settings and do not need to be handled here.
+		///
+		/// It is not necessary for this implementation to be forward or backwards compatible.
+		///
+		/// See:
+		/// </summary>
+		protected override void SerializeExtraInfo (GraphSerializationContext ctx) {
 			BinaryWriter writer = ctx.writer;
 
 			if (tiles == null) {
@@ -1055,7 +1251,7 @@ namespace Pathfinding {
 			}
 		}
 
-		public override void DeserializeExtraInfo (GraphSerializationContext ctx) {
+		protected override void DeserializeExtraInfo (GraphSerializationContext ctx) {
 			BinaryReader reader = ctx.reader;
 
 			tileXCount = reader.ReadInt32();
@@ -1085,19 +1281,18 @@ namespace Pathfinding {
 						continue;
 					}
 
-					var tile = new NavmeshTile();
-
-					tile.x = tx;
-					tile.z = tz;
-					tile.w = reader.ReadInt32();
-					tile.d = reader.ReadInt32();
-					tile.bbTree = ObjectPool<BBTree>.Claim();
-
-					tiles[tileIndex] = tile;
+					var tile = tiles[tileIndex] = new NavmeshTile {
+						x = tx,
+						z = tz,
+						w = reader.ReadInt32(),
+						d = reader.ReadInt32(),
+						bbTree = ObjectPool<BBTree>.Claim(),
+						graph = this,
+					};
 
 					int trisCount = reader.ReadInt32();
 
-					if (trisCount % 3 != 0) throw new System.Exception("Corrupt data. Triangle indices count must be divisable by 3. Got " + trisCount);
+					if (trisCount % 3 != 0) throw new System.Exception("Corrupt data. Triangle indices count must be divisable by 3. Read " + trisCount);
 
 					tile.tris = new int[trisCount];
 					for (int i = 0; i < tile.tris.Length; i++) tile.tris[i] = reader.ReadInt32();
@@ -1123,7 +1318,7 @@ namespace Pathfinding {
 					int nodeCount = reader.ReadInt32();
 					tile.nodes = new TriangleMeshNode[nodeCount];
 
-					//Prepare for storing in vertex indices
+					// Prepare for storing in vertex indices
 					tileIndex <<= TileIndexOffset;
 
 					for (int i = 0; i < tile.nodes.Length; i++) {
@@ -1143,7 +1338,25 @@ namespace Pathfinding {
 			}
 		}
 
-		public override void PostDeserialization () {
+		protected override void PostDeserialization (GraphSerializationContext ctx) {
+			// Compatibility
+			if (ctx.meta.version < AstarSerializer.V4_1_0 && tiles != null) {
+				Dictionary<TriangleMeshNode, Connection[]> conns = tiles.SelectMany(s => s.nodes).ToDictionary(n => n, n => n.connections ?? new Connection[0]);
+				// We need to recalculate all connections when upgrading data from earlier than 4.1.0
+				// as the connections now need information about which edge was used.
+				// This may remove connections for e.g off-mesh links.
+				foreach (var tile in tiles) CreateNodeConnections(tile.nodes);
+				foreach (var tile in tiles) ConnectTileWithNeighbours(tile);
+
+				// Restore any connections that were contained in the serialized file but didn't get added by the method calls above
+				GetNodes(node => {
+					var triNode = node as TriangleMeshNode;
+					foreach (var conn in conns[triNode].Where(conn => !triNode.ContainsConnection(conn.node)).ToList()) {
+						triNode.AddConnection(conn.node, conn.cost, conn.shapeEdge);
+					}
+				});
+			}
+
 			// Make sure that the transform is up to date.
 			// It is assumed that the current graph settings correspond to the correct
 			// transform as it is not serialized itself.

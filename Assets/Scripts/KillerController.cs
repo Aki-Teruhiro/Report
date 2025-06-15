@@ -20,8 +20,6 @@ public class KillerController : MonoBehaviour {
         try
         {
 			gameObject.GetComponent<Animator>().enabled = true;
-			// animName = gameObject.GetComponent<Animator>().GetComponent<Animation>().name;
-			//Debug.Log("AnimName : "+animName);
 		}
 		catch{
 
@@ -43,30 +41,43 @@ public class KillerController : MonoBehaviour {
 			gameObject.GetComponent<Animator>().speed = 1.0f;
 
 			if(preAiMode == 2){
-				gameObject.GetComponent<AIFollow>().target = GameObject.Find("Player").transform;
-			}
-		}
+                gameObject.GetComponent<AIFollow>().target = GameObject.Find("Player").transform;
+                gameObject.GetComponent<AIFollow>().target = null;
+
+            }
+
+            // EyeSightControllerのモード変更
+            this.gameObject.GetComponent<EyeSightController>().chaseMode = false;
+			// killerの向きをリセット
+            transform.rotation = Quaternion.identity;
+        }
 		else if(aiMode == 1) { // A＊モードに移行
 			if(preAiMode == 0){
 				// 巡回位置記憶用のオブジェクトに座標を記録させる
 				anchorObj.transform.position = this.gameObject.transform.position;
 			}
 			// プレイヤーにA*のターゲットを定める
-			gameObject.GetComponent<AIFollow>().target = GameObject.Find("Player").transform;
+			Transform targetTransform = GameObject.Find("Player").transform;
+			gameObject.GetComponent<AIFollow>().target = targetTransform;
+			transform.forward = targetTransform.position - transform.position;
 
 			// AI Followコンポーネントをアクティベート
 			gameObject.GetComponent<Animator>().speed = 0.0f;
 			gameObject.GetComponent<Animator>().enabled = false;
 			gameObject.GetComponent<AIFollow>().enabled = true;
 			aiMode = 1;
+			// EyeSightControllerのモード変更
+            this.gameObject.GetComponent<EyeSightController>().chaseMode = true;
 
-			// !!マーク出現アニメーションを再生
-			exObj.GetComponent<Animator>().Play("ex_Up");
+            // !!マーク出現アニメーションを再生
+            exObj.GetComponent<Animator>().Play("ex_Up");
             soundManager.Play(6);
         }
 		else if(aiMode == 2 && preAiMode == 1){ // 巡回地点に戻る
 			gameObject.GetComponent<AIFollow>().target = anchorObj.transform;
-		}
+            // EyeSightControllerのモード変更
+            this.gameObject.GetComponent<EyeSightController>().chaseMode = false;
+        }
 	}
 
 	// 衝突時にコールされる
@@ -88,7 +99,8 @@ public class KillerController : MonoBehaviour {
 	// 更新
 	void Update() {
 
-		if(this.aiMode != this.preAiMode){
+        if (this.aiMode != this.preAiMode)
+		{
 			this.OnAIChange();
 		}
 

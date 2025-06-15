@@ -16,7 +16,7 @@ public class killerCharacterController : MonoBehaviour {
 
 	// 更新
 	void Update () {
-		currentPos = this.transform.position; // 現在位置の更新
+		currentPos = this.gameObject.transform.position; // 現在位置の更新
 		if(currentPos != previousPos){ // 静止状態でなければ…
 			enemyDir = currentPos - previousPos; // 向きベクトル算出
 			this.gameObject.GetComponent<Animation>().Play("runForward"); // 走りモーションを再生
@@ -25,11 +25,11 @@ public class killerCharacterController : MonoBehaviour {
 			this.gameObject.GetComponent<Animation>().Play("idle");
 		}
 
-		// 移動方向に向かせる
-		Vector3 dir = Vector3.Slerp(this.transform.forward, enemyDir, 6.0f*Time.deltaTime);
-		this.transform.forward = new Vector3(dir.x, 0.0f, dir.z); // 傾き防止
+        // 移動方向に向かせる
+        Vector3 dir = Vector3.Slerp(this.transform.forward, enemyDir, 6.0f*Time.deltaTime);
+        this.transform.forward = new Vector3(dir.x, 0.0f, dir.z); // 傾き防止
 
-		previousPos = currentPos; // 現在位置を記録
+        previousPos = currentPos; // 現在位置を記録
 		// プレイヤーとのコリジョンチェックを行う
 		GameObject.Find("Player").SendMessage("EnemyCollisionCheck",currentPos);
 	

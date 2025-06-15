@@ -1,6 +1,7 @@
 ﻿using UnityEngine;
 using System.Collections;
 using Pathfinding;
+using System.Net.Sockets;
 
 public class EyeSightController : MonoBehaviour {
 	
@@ -13,6 +14,13 @@ public class EyeSightController : MonoBehaviour {
 	private KillerController killerController;
 
     private Vector3 aimVector;
+
+    private float coolDownTime = 3.0f; // 追跡終了後に視野追跡を再開するまでのクールダウンタイム
+    private bool isCoolingDown = false; // クールダウン管理用フラグ
+    private float lostDuration = 2.0f; // 見失ったと判定するまでの時間
+    private bool isLost = false; // 見失ったかの判定用フラグ
+
+    public bool chaseMode = false;
 	
 	// 初期化
 	void Start () {
@@ -28,14 +36,24 @@ public class EyeSightController : MonoBehaviour {
 			killerController.SetNextAIMode(1);
 		}
 		else{ // 視野にいなくなったときは、巡回モードに戻る
-			if(killerController.aiMode == 1){
-				killerController.SetNextAIMode(2);
-			}
-			else if(anchorDistance < 3.0f){
-				killerController.SetNextAIMode(0);
-			}
+            if (isLost)
+            {
+                if (killerController.aiMode == 1)
+                {
+                    killerController.SetNextAIMode(2);
+                    StartCoroutine("OnCoolDown");
+                }
+                else if (anchorDistance < 0.5f)
+                {
+                    killerController.SetNextAIMode(0);
+                }
+                isLost = false;
+            }
+            else
+            {
+                StartCoroutine("OnLostStart");
+            }
 		}
-
 	}
 
 	private float playerDistance;
@@ -44,11 +62,25 @@ public class EyeSightController : MonoBehaviour {
     private Vector3 killerDirection;
     // 視野チェック
     private bool EyeSightCheck(GameObject target) {
-		// プレイヤーとの距離を算出
-		playerDistance = (transform.position - target.transform.position).magnitude;
+
+        // クールダウン中は判定しない
+        if (isCoolingDown)
+        {
+            return false;
+        }
+
+        // プレイヤーとの距離を算出
+        playerDistance = (transform.position - target.transform.position).magnitude;
         // プレイヤーのいる方向とエネミーの向きとの角度差を算出
         aimVector = target.transform.position - transform.position;
-        killerDirection = killerController.killerCharacterTransform.forward;
+        if (chaseMode)
+        {
+            killerDirection = aimVector;
+        }
+        else
+        {
+            killerDirection = killerController.killerCharacterTransform.forward;
+        }
         float viewAngle = Vector3.Angle(aimVector, killerDirection);
 
 		anchorDistance = (transform.position - killerController.anchorObj.transform.position).magnitude;
@@ -69,8 +101,21 @@ public class EyeSightController : MonoBehaviour {
             return false;
 	}
 
-    // ギズモ描画
-    void OnDrawGizmos()
+    private IEnumerator OnCoolDown()
+    {
+        isCoolingDown = true;
+        yield return new WaitForSeconds(coolDownTime);
+        isCoolingDown = false;
+    }
+
+    private IEnumerator OnLostStart()
+    {
+        yield return new WaitForSeconds(lostDuration);
+        isLost = true;
+    }
+
+        // ギズモ描画
+        void OnDrawGizmos()
     {
 #if UNITY_EDITOR
         //Debug.DrawRay(transform.position, aimVector, Color.red);
