@@ -18,3 +18,4 @@ EditorBuildSettings:
     path: Assets/Levels/GPT.gameOver.unity
     guid: 9b846ffbbaf3d894f80177b17fe0a701
   m_configObjects: {}
+  m_UseUCBPForAssetBundles: 0
